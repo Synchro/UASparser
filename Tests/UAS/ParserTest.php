@@ -18,9 +18,14 @@ class ParserTest extends TestCase
     protected static $uasparser;
     protected static $cachePath;
 
+    public static function setUpBeforeClass(): void
+    {
+        //Use a unique cache dir per run so leftover files from previous runs can't interfere
+        self::$cachePath = sys_get_temp_dir() . '/uascache-' . uniqid('', true) . '/';
+    }
+
     public function setUp(): void
     {
-        self::$cachePath = sys_get_temp_dir() . '/uascache/';
         self::$uasparser = new Parser(
             self::$cachePath,
             86400,
@@ -29,10 +34,50 @@ class ParserTest extends TestCase
         self::$uasparser->timeout = 600; //Be pessimistic, site can be very slow
     }
 
-    public static function tearDownAfterClass(): void
+    public function tearDown(): void
     {
         self::$uasparser->clearCache();
-        @unlink(self::$cachePath);
+        self::$uasparser->clearData();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::recursiveRmDir(self::$cachePath);
+    }
+
+    /**
+     * Remove a dir and all its contents.
+     * @param string $dir
+     */
+    protected static function recursiveRmDir(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            $path = $dir . '/' . $entry;
+            if (is_dir($path)) {
+                self::recursiveRmDir($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
+    }
+
+    /**
+     * The upstream data file is not available, so tests that need it must be skipped.
+     */
+    protected function requiresDataFile(): void
+    {
+        if (!file_exists(self::$uasparser->getCacheDir() . '/uasdata.ini')) {
+            self::markTestSkipped(
+                'The free UAS database download is no longer available, so this test cannot run.'
+            );
+        }
     }
 
     public function resetURLs(): void
@@ -97,11 +142,9 @@ class ParserTest extends TestCase
         $this->resetURLs();
     }
 
-    /**
-     * @depends testUpdateDatabase
-     */
     public function testPermissions(): void
     {
+        $this->requiresDataFile();
         $path = self::$uasparser->getCacheDir() . DIRECTORY_SEPARATOR . 'uasdata.ini';
         $perms = fileperms($path);
         chmod($path, 0444); //Set read-only
@@ -118,6 +161,7 @@ class ParserTest extends TestCase
      */
     public function testDownloadControl(): void
     {
+        $this->requiresDataFile();
         self::$uasparser->setDoDownloads(false);
         self::assertFalse(self::$uasparser->getDoDownloads());
         self::$uasparser->setUseZipDownloads(true);
@@ -147,10 +191,10 @@ class ParserTest extends TestCase
 
     /**
      * Test getting the current user agent.
-     * @depends testUpdateDatabase
      */
     public function testCurrent(): void
     {
+        $this->requiresDataFile();
         $uas = self::$uasparser->parse();
         self::assertIsArray($uas);
         self::assertArrayHasKey('typ', $uas);
@@ -172,10 +216,10 @@ class ParserTest extends TestCase
 
     /**
      * Test a specific, known user agent string.
-     * @depends testUpdateDatabase
      */
     public function testSafari(): void
     {
+        $this->requiresDataFile();
         $uas = self::$uasparser->parse(
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_8_2) AppleWebKit/536.26.17 (KHTML, like Gecko) ' .
             'Version/6.0.2 Safari/536.26.17'
@@ -203,10 +247,10 @@ class ParserTest extends TestCase
 
     /**
      * Test getting the user agent from the global env.
-     * @depends testUpdateDatabase
      */
     public function testEnv(): void
     {
+        $this->requiresDataFile();
         $_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_8_2) AppleWebKit/536.26.17 ' .
             '(KHTML, like Gecko) Version/6.0.2 Safari/536.26.17';
         $uas = self::$uasparser->parse();
@@ -233,10 +277,10 @@ class ParserTest extends TestCase
 
     /**
      * Test a robot user agent.
-     * @depends testUpdateDatabase
      */
     public function testRobot(): void
     {
+        $this->requiresDataFile();
         $uas = self::$uasparser->parse('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
         self::assertIsArray($uas);
         self::assertEquals('Robot', $uas['typ']);
@@ -258,10 +302,10 @@ class ParserTest extends TestCase
 
     /**
      * Test an user agent whose OS needs to be looked up.
-     * @depends testUpdateDatabase
      */
     public function testUnknownOS(): void
     {
+        $this->requiresDataFile();
         $uas = self::$uasparser->parse('OmniWeb/2.7-beta-3 OWF/1.0');
         self::assertIsArray($uas);
         self::assertEquals('Browser', $uas['typ']);
